@@ -1,0 +1,100 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { useStore } from "@/lib/store";
+
+const NAV = [
+  { href: "/", label: "Home" },
+  { href: "/projects", label: "Projects" },
+  { href: "/clients", label: "Clients" },
+  { href: "/linguists", label: "Linguists" },
+  { href: "/invoicing", label: "Invoicing" },
+  { href: "/dashboards", label: "Dashboards" },
+];
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { ready, reset } = useStore();
+
+  return (
+    <div className="app-shell">
+      <aside className="no-print border-r border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_88%,transparent)] px-5 py-6 backdrop-blur-md max-[900px]:border-r-0 max-[900px]:border-b">
+        <div className="mb-8">
+          <Link href="/" className="brand-mark text-[1.85rem] leading-none text-[var(--ink)]">
+            LocTech
+          </Link>
+          <p className="mt-2 text-sm text-[var(--ink-soft)]">
+            Linguistic project ops
+          </p>
+        </div>
+
+        <nav className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
+          {NAV.map((item) => {
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                  active
+                    ? "bg-[var(--accent)] font-semibold !text-white"
+                    : "text-[var(--ink-soft)] hover:bg-[var(--accent-soft)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="mt-10 hidden text-xs text-[var(--ink-soft)] min-[901px]:block">
+          <p className="mb-2">Demo data stored in this browser.</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (confirm("Reset all data to the demo seed?")) reset();
+            }}
+            className="underline underline-offset-2 hover:text-[var(--ink)]"
+          >
+            Reset demo data
+          </button>
+        </div>
+      </aside>
+
+      <div className="min-w-0">
+        <header className="no-print flex items-center justify-between gap-4 border-b border-[var(--line)] px-5 py-4 sm:px-8">
+          <div className="flex items-center gap-2 text-sm text-[var(--ink-soft)]">
+            <span className="live-dot" aria-hidden />
+            {ready ? "Workspace synced locally" : "Loading workspace…"}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/projects/new"
+              className="rounded-xl bg-[var(--accent)] px-3.5 py-2 text-sm font-semibold !text-white transition hover:bg-[var(--accent-2)] hover:!text-white"
+            >
+              New project
+            </Link>
+            <Link
+              href="/clients/new"
+              className="rounded-xl border border-[var(--line)] bg-white px-3.5 py-2 text-sm font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              New client
+            </Link>
+            <Link
+              href="/linguists/new"
+              className="rounded-xl border border-[var(--line)] bg-white px-3.5 py-2 text-sm font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              New linguist
+            </Link>
+          </div>
+        </header>
+        <main className="px-5 py-6 sm:px-8 sm:py-8">{children}</main>
+      </div>
+    </div>
+  );
+}
