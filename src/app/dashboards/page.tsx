@@ -1,38 +1,43 @@
 "use client";
 
 import { useMemo } from "react";
+import { CashflowDashboard } from "@/components/CashflowDashboard";
 import { PageHeader, Stat } from "@/components/ui";
+import { trackedByCurrency } from "@/lib/cashflow";
 import { formatMoney } from "@/lib/format";
 import { useStore } from "@/lib/store";
-import {
-  linguistName,
-  projectCost,
-  projectMargin,
-} from "@/lib/types";
+import { linguistName, projectMargin } from "@/lib/types";
 
 export default function DashboardsPage() {
   const { data, getClient } = useStore();
 
   const metrics = useMemo(() => {
     const active = data.projects.filter((p) => p.status === "ongoing");
-    const completed = data.projects.filter((p) => p.status === "completed");
-    const revenue = [...active, ...completed].reduce(
-      (s, p) => s + p.revenue,
-      0,
-    );
-    const cost = [...active, ...completed].reduce(
-      (s, p) => s + projectCost(p),
-      0,
-    );
-    const margin = revenue ? ((revenue - cost) / revenue) * 100 : 0;
+    const tracked = trackedByCurrency(data);
 
     const byClient = data.clients
-      .map((c) => {
+      .flatMap((c) => {
         const projects = data.projects.filter(
-          (p) => p.clientId === c.id && p.status !== "cancelled",
+          (p) =>
+            p.clientId === c.id &&
+            p.status !== "cancelled" &&
+            p.status !== "quote",
         );
-        const rev = projects.reduce((s, p) => s + p.revenue, 0);
-        return { id: c.id, name: c.name, revenue: rev, count: projects.length };
+        const byCurrency = new Map<string, { revenue: number; count: number }>();
+        for (const project of projects) {
+          const currency = project.currency || "EUR";
+          const row = byCurrency.get(currency) ?? { revenue: 0, count: 0 };
+          row.revenue += project.revenue;
+          row.count += 1;
+          byCurrency.set(currency, row);
+        }
+        return [...byCurrency.entries()].map(([currency, row]) => ({
+          id: `${c.id}:${currency}`,
+          name: c.name,
+          currency,
+          revenue: row.revenue,
+          count: row.count,
+        }));
       })
       .sort((a, b) => b.revenue - a.revenue);
 
@@ -50,18 +55,24 @@ export default function DashboardsPage() {
             .filter((a) => a.linguistId === l.id)
             .map((a) => ({ ...a, project: p })),
         );
-        const spend = assignments.reduce((s, a) => s + a.cost, 0);
+        const spend = new Map<string, number>();
+        for (const assignment of assignments) {
+          const currency = assignment.currency || "EUR";
+          spend.set(currency, (spend.get(currency) ?? 0) + assignment.cost);
+        }
+        const total = [...spend.values()].reduce((sum, value) => sum + value, 0);
         return {
           id: l.id,
           name: linguistName(l),
           status: l.status,
           jobs: assignments.length,
-          spend,
+          spend: [...spend.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+          total,
           quality: l.qualityScore,
           deadline: l.deadlineScore,
         };
       })
-      .sort((a, b) => b.spend - a.spend);
+      .sort((a, b) => b.total - a.total);
 
     const marginLeaders = data.projects
       .filter((p) => p.status === "ongoing" || p.status === "completed")
@@ -76,15 +87,18 @@ export default function DashboardsPage() {
       .sort((a, b) => b.margin - a.margin)
       .slice(0, 6);
 
-    const maxClientRev = Math.max(...byClient.map((c) => c.revenue), 1);
+    const maxClientRev = new Map<string, number>();
+    for (const row of byClient) {
+      maxClientRev.set(
+        row.currency,
+        Math.max(maxClientRev.get(row.currency) ?? 0, row.revenue),
+      );
+    }
     const maxStatus = Math.max(...byStatus.map((s) => s.count), 1);
 
     return {
       active: active.length,
-      completed: completed.length,
-      revenue,
-      cost,
-      margin,
+      tracked,
       byClient,
       byStatus,
       linguistLoad,
@@ -100,20 +114,40 @@ export default function DashboardsPage() {
       <PageHeader
         eyebrow="Insights"
         title="Dashboards"
-        description="A lean view of revenue, margin, client mix, and linguist load."
+        description="Cashflow, cost, margin, and the month’s downloadable reports."
       />
+
+      <CashflowDashboard data={data} />
 
       <div className="mb-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Active projects" value={metrics.active} />
         <Stat
           label="Tracked revenue"
-          value={formatMoney(metrics.revenue, "EUR")}
-          hint="Ongoing + completed"
+          value={
+            metrics.tracked.length
+              ? metrics.tracked
+                  .map((row) => formatMoney(row.revenue, row.currency))
+                  .join(" · ")
+              : formatMoney(0, "EUR")
+          }
+          hint="Ongoing + completed, by currency"
         />
         <Stat
-          label="Blended margin"
-          value={`${metrics.margin.toFixed(1)}%`}
-          hint={`Cost ${formatMoney(metrics.cost, "EUR")}`}
+          label="Margin by currency"
+          value={
+            metrics.tracked.length
+              ? metrics.tracked
+                  .map((row) => `${row.currency} ${row.margin.toFixed(1)}%`)
+                  .join(" · ")
+              : "—"
+          }
+          hint={
+            metrics.tracked.length
+              ? metrics.tracked
+                  .map((row) => `${row.currency} cost ${formatMoney(row.cost, row.currency)}`)
+                  .join(" · ")
+              : "No completed or ongoing work"
+          }
         />
         <Stat
           label="Approved linguists"
@@ -131,13 +165,13 @@ export default function DashboardsPage() {
                 <div className="mb-1 flex justify-between text-sm">
                   <span className="font-medium">{c.name}</span>
                   <span className="text-[var(--ink-soft)]">
-                    {formatMoney(c.revenue, "EUR")} · {c.count} jobs
+                    {formatMoney(c.revenue, c.currency)} · {c.count} jobs
                   </span>
                 </div>
                 <div className="score-bar">
                   <span
                     style={{
-                      width: `${(c.revenue / metrics.maxClientRev) * 100}%`,
+                      width: `${(c.revenue / (metrics.maxClientRev.get(c.currency) || 1)) * 100}%`,
                     }}
                   />
                 </div>
@@ -215,7 +249,13 @@ export default function DashboardsPage() {
                       </div>
                     </td>
                     <td>{l.jobs}</td>
-                    <td>{formatMoney(l.spend, "EUR")}</td>
+                    <td>
+                      {l.spend.length
+                        ? l.spend
+                            .map(([currency, amount]) => formatMoney(amount, currency))
+                            .join(" · ")
+                        : formatMoney(0, "EUR")}
+                    </td>
                     <td>
                       {l.quality.toFixed(1)} / {l.deadline.toFixed(1)}
                     </td>

@@ -464,7 +464,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       commit((prev) => {
         const existing = prev.quotingSystems ?? [];
         const known = new Set(
-          [...existing, "Manual", "Upload", "XTM"].map((item) =>
+          [...existing, "Manual", "Upload", "XTM", "Crowdin"].map((item) =>
             item.toLowerCase(),
           ),
         );

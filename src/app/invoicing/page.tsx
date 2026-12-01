@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Button, EmptyState, PageHeader, Tag } from "@/components/ui";
+import { localIso } from "@/lib/billing";
 import { formatDate, formatMoney } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import {
@@ -355,7 +356,8 @@ function InvoiceWizard({
         <h3 className="brand-mark mb-1 text-2xl">Create invoice</h3>
         <p className="mb-4 text-sm text-[var(--ink-soft)]">
           Template for <strong>{client.name}</strong> · {lines.length} line
-          {lines.length === 1 ? "" : "s"}
+          {lines.length === 1 ? "" : "s"} · Net {template.dueDays} days, payment
+          date {formatDate(localIso(due))}
         </p>
 
         {client.invoiceTemplateFile ? (

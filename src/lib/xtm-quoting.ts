@@ -1,6 +1,9 @@
 import * as XLSX from "xlsx";
+import { matchWeightPercent } from "./quote-pricing";
 import type { PriceList, QuoteLine, StoredXtmAnalysis } from "./types";
 import { roundMoney, uid } from "./types";
+
+export type QuoteWeightItem = { label: string; weightPercent: number };
 
 /**
  * XTM quoting, ported from ASICS_XTM_quoting.py / xtm_analysis.py / xtm_quote.py.
@@ -12,15 +15,22 @@ const CATEGORY_LABELS: Record<string, string> = {
   "total count": "Total count",
   "non-translatable": "Non-translatable",
   "ice match": "ICE match",
+  "101% (perfect) match": "ICE match",
   "leveraged match": "Leveraged match",
+  "100% match": "Leveraged match",
   "95-99 fuzzy match": "95-99 Fuzzy match",
   "85-94 fuzzy match": "85-94 Fuzzy match",
   "75-84 fuzzy match": "75-84 Fuzzy match",
   "machine translation": "Machine translation",
   repeat: "Repeat",
+  "101% repetition": "Repeat",
+  "100% repetition": "Repeat",
   "95-99 fuzzy repeat": "95-99 Fuzzy repeats",
   "85-94 fuzzy repeat": "85-94 Fuzzy repeats",
   "75-84 fuzzy repeat": "75-84 Fuzzy repeats",
+  "95-99 internal fuzzy": "95-99 Fuzzy repeats",
+  "85-94 internal fuzzy": "85-94 Fuzzy repeats",
+  "75-84 internal fuzzy": "75-84 Fuzzy repeats",
   "no matching": "No matching",
 };
 
@@ -89,6 +99,8 @@ const XTM_TO_CODE: Record<string, string> = {
   polish: "PL",
   "portuguese (portugal)": "PT",
   portuguese: "PT",
+  "portuguese, brazilian": "PT-BR",
+  "brazilian portuguese": "PT-BR",
   swedish: "SV",
   danish: "DA",
   finnish: "FI",
@@ -97,6 +109,7 @@ const XTM_TO_CODE: Record<string, string> = {
   korean: "KO",
   japanese: "JA",
   "chinese (simplified)": "ZH",
+  "chinese simplified": "ZH",
   "chinese (taiwan)": "ZH-TW",
   "chinese (traditional)": "ZH-TW",
   "chinese (hong kong)": "ZH-HK",
@@ -205,7 +218,9 @@ function quoteNameFor(fullName: string, allFullNames: string[]) {
 function languageCodeCandidates(xtmName: string, quoteName: string) {
   const key = normalise(xtmName);
   const aliased = LANGUAGE_ALIASES[key] ?? key;
-  const mapped = XTM_TO_CODE[aliased] ?? XTM_TO_CODE[key];
+  const mainKey = normalise(mainLanguage(xtmName));
+  const mapped =
+    XTM_TO_CODE[aliased] ?? XTM_TO_CODE[key] ?? XTM_TO_CODE[mainKey];
   const codes: string[] = [];
   const push = (value?: string) => {
     const code = value?.trim().toUpperCase();
@@ -213,16 +228,30 @@ function languageCodeCandidates(xtmName: string, quoteName: string) {
   };
   push(mapped);
   if (mapped?.includes("-")) push(mapped.split("-")[0]);
+  const paren = xtmName.match(/\(([^)]+)\)\s*$/);
+  if (paren && /^[a-z]{2}(?:-[a-z0-9]+)?$/i.test(paren[1])) push(paren[1]);
   push(quoteName);
   const main = mainLanguage(xtmName);
   push(main.length <= 3 ? main : main.slice(0, 2));
   return codes;
 }
 
-export function weightedWords(counts: XtmCounts) {
+export function categoryWeight(label: string, items?: QuoteWeightItem[]) {
+  if (label === "Total count") return null;
+  if (items?.length) {
+    const percent = matchWeightPercent(label, items);
+    return percent == null ? null : percent / 100;
+  }
+  const builtIn = WEIGHTS[label];
+  return builtIn == null ? null : builtIn;
+}
+
+export function weightedWords(counts: XtmCounts, items?: QuoteWeightItem[]) {
   let total = 0;
-  for (const [label, weight] of Object.entries(WEIGHTS)) {
-    total += (counts[label]?.words ?? 0) * weight;
+  for (const [label, count] of Object.entries(counts)) {
+    const weight = categoryWeight(label, items);
+    if (weight == null) continue;
+    total += (count?.words ?? 0) * weight;
   }
   return total;
 }
@@ -302,7 +331,7 @@ function parseSheet(rows: unknown[][], warnings: string[], sheetName: string): R
     const columnHeader = rows[headerIndex + 1] ?? [];
     const headers = findHeaderColumns(columnHeader);
     const colInitial = headers.get("initial");
-    const colSegments = headers.get("segments");
+    const colSegments = headers.get("segments") ?? headers.get("strings");
     const colWords = headers.get("words");
     if (colInitial == null || colWords == null) {
       warnings.push(
@@ -317,9 +346,12 @@ function parseSheet(rows: unknown[][], warnings: string[], sheetName: string): R
       if (label == null || !String(label).trim()) continue;
       const canon = CATEGORY_LABELS[normaliseCategory(label)];
       if (!canon) continue;
+      const prev = counts[canon] ?? { segments: 0, words: 0 };
       counts[canon] = {
-        segments: colSegments == null ? 0 : asNumber(rows[r]?.[colSegments]),
-        words: asNumber(rows[r]?.[colWords]),
+        segments:
+          prev.segments +
+          (colSegments == null ? 0 : asNumber(rows[r]?.[colSegments])),
+        words: prev.words + asNumber(rows[r]?.[colWords]),
       };
       if (canon === "No matching") break;
     }
@@ -454,10 +486,10 @@ function findListRate(list: PriceList | undefined, source: string, target: strin
   return matches.find((rate) => rate.unit === "per_word") ?? matches[0];
 }
 
-function breakdownFor(language: XtmBasisLanguage): XtmBreakdownRow[] {
+function breakdownFor(language: XtmBasisLanguage, items?: QuoteWeightItem[]): XtmBreakdownRow[] {
   return CATEGORY_ORDER.map((label) => {
     const count = language.counts[label] ?? { segments: 0, words: 0 };
-    const weight = WEIGHTS[label];
+    const weight = categoryWeight(label, items);
     const weightPercent = weight == null ? null : Math.round(weight * 100);
     const weighted =
       label === "Total count"
@@ -482,6 +514,8 @@ export function buildXtmQuote(opts: {
   priceLists: PriceList[];
   sourceLang: string;
   fallbackCurrency?: string;
+  /** Client analysis-mapping bands. When set, these replace the built-in weights. */
+  weightItems?: QuoteWeightItem[];
 }): XtmBuiltQuote {
   const warnings = [...opts.parsed.warnings];
   const included = new Set(opts.includedLangs);
@@ -497,8 +531,26 @@ export function buildXtmQuote(opts: {
 
   const source = opts.sourceLang.trim().toUpperCase() || "EN";
   const lines: QuoteLine[] = [];
+  const priced = languages.map((language) => ({
+    ...language,
+    weightedWords: weightedWords(language.counts, opts.weightItems),
+  }));
+  if (opts.weightItems?.length) {
+    const missing = new Set<string>();
+    for (const language of priced) {
+      for (const [label, count] of Object.entries(language.counts)) {
+        if (!count.words || label === "Total count") continue;
+        if (categoryWeight(label, opts.weightItems) == null) missing.add(label);
+      }
+    }
+    for (const label of missing) {
+      warnings.push(
+        `No weight in the analysis mapping for “${label}”. Those words are not billed.`,
+      );
+    }
+  }
 
-  for (const language of languages) {
+  for (const language of priced) {
     const codes = languageCodeCandidates(language.xtmName, language.quoteName);
     const words = Math.round(language.weightedWords * 100) / 100;
     for (const serviceTag of opts.serviceTags) {
@@ -534,14 +586,14 @@ export function buildXtmQuote(opts: {
   }
 
   const deliveryDays = deliveryWorkingDays(
-    Math.max(...languages.map((language) => language.weightedWords), 0),
+    Math.max(...priced.map((language) => language.weightedWords), 0),
   );
 
   return {
     lines,
-    breakdown: languages.map((language) => ({
+    breakdown: priced.map((language) => ({
       language,
-      rows: breakdownFor(language),
+      rows: breakdownFor(language, opts.weightItems),
     })),
     warnings,
     deliveryDays,

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, PageHeader } from "@/components/ui";
+import { withNetPaymentDays } from "@/lib/cashflow";
 import { fileToStoredTemplate, formatFileSize } from "@/lib/files";
 import { newClientDraft, useStore } from "@/lib/store";
 import { uid, type ClientContact } from "@/lib/types";
@@ -138,6 +139,44 @@ export default function NewClientPage() {
             ))}
           </div>
         </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="field">
+            <label>Payment terms</label>
+            <input
+              value={draft.invoiceTemplate.paymentTerms}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  invoiceTemplate: {
+                    ...draft.invoiceTemplate,
+                    paymentTerms: e.target.value,
+                  },
+                })
+              }
+            />
+          </div>
+          <div className="field">
+            <label>Net payment days</label>
+            <input
+              type="number"
+              min={0}
+              value={draft.invoiceTemplate.dueDays}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  invoiceTemplate: withNetPaymentDays(
+                    draft.invoiceTemplate,
+                    Number(e.target.value),
+                  ),
+                })
+              }
+            />
+          </div>
+        </div>
+        <p className="text-sm text-[var(--ink-soft)]">
+          The net payment date is the invoice date plus these days.
+        </p>
 
         <div className="field">
           <label>Invoice template (xlsx, docx, or pdf)</label>

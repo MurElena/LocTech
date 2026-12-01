@@ -43,7 +43,7 @@ export default function SignInPage() {
       return;
     }
     setSessionUserId(match.id);
-    router.replace("/account");
+    router.replace("/");
   }
 
   async function createAccount(event: React.FormEvent) {
@@ -85,7 +85,7 @@ export default function SignInPage() {
       { action: "Created account", detail: user.email },
     );
     setSessionUserId(user.id);
-    router.replace("/account");
+    router.replace("/");
   }
 
   if (!ready) {

@@ -11,6 +11,7 @@ import {
   exportPriceListRates,
   parsePriceListRatesFile,
 } from "@/lib/excel-rates";
+import { incomingItems, withNetPaymentDays } from "@/lib/cashflow";
 import { formatDate, formatMoney } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import {
@@ -44,6 +45,10 @@ export default function ClientDetailPage() {
         .filter((p) => p.clientId === params.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [data.projects, params.id],
+  );
+  const netDates = useMemo(
+    () => incomingItems(data).filter((item) => item.clientId === params.id),
+    [data, params.id],
   );
 
   if (!client || !draft) {
@@ -114,7 +119,12 @@ export default function ClientDetailPage() {
       </div>
 
       {tab === "overview" ? (
-        <OverviewTab draft={draft} setDraft={setDraft} projectCount={projects.length} />
+        <OverviewTab
+          draft={draft}
+          setDraft={setDraft}
+          projectCount={projects.length}
+          netDates={netDates}
+        />
       ) : null}
 
       {tab === "projects" ? (
@@ -244,10 +254,12 @@ function OverviewTab({
   draft,
   setDraft,
   projectCount,
+  netDates,
 }: {
   draft: Client;
   setDraft: (c: Client) => void;
   projectCount: number;
+  netDates: ReturnType<typeof incomingItems>;
 }) {
   function updateContact(index: number, patch: Partial<ClientContact>) {
     setDraft({
@@ -350,6 +362,81 @@ function OverviewTab({
             ))
           )}
         </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="field">
+          <label>Payment terms</label>
+          <input
+            value={draft.invoiceTemplate.paymentTerms}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                invoiceTemplate: {
+                  ...draft.invoiceTemplate,
+                  paymentTerms: e.target.value,
+                },
+              })
+            }
+          />
+        </div>
+        <div className="field">
+          <label>Net payment days</label>
+          <input
+            type="number"
+            min={0}
+            value={draft.invoiceTemplate.dueDays}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                invoiceTemplate: withNetPaymentDays(
+                  draft.invoiceTemplate,
+                  Number(e.target.value),
+                ),
+              })
+            }
+          />
+        </div>
+      </div>
+      <p className="text-sm text-[var(--ink-soft)]">
+        The net payment date is the invoice date plus these days. Work that is
+        not invoiced yet uses the project date plus the same number of days.
+      </p>
+
+      <div>
+        <h3 className="mb-2 font-semibold">Net payment dates</h3>
+        {netDates.length ? (
+          <div className="table-wrap rounded-xl border border-[var(--line)]">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Reference</th>
+                  <th>Issued</th>
+                  <th>Net days</th>
+                  <th>Net payment date</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {netDates.map((item) => (
+                  <tr key={item.id}>
+                    <td className="font-medium">{item.reference}</td>
+                    <td>{formatDate(item.issued)}</td>
+                    <td>{item.netDays}</td>
+                    <td>{formatDate(item.netPaymentDate)}</td>
+                    <td>{formatMoney(item.amount, item.currency)}</td>
+                    <td className="capitalize">{item.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--ink-soft)]">
+            No invoices or billable projects yet.
+          </p>
+        )}
       </div>
 
       <p className="text-sm text-[var(--ink-soft)]">

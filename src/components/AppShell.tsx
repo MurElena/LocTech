@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useSessionUserId } from "@/lib/session";
 import { useStore } from "@/lib/store";
@@ -20,7 +20,23 @@ const BILLING = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { ready, reset } = useStore();
+  const userId = useSessionUserId();
+
+  useEffect(() => {
+    if (userId === undefined) return;
+    if (!userId && pathname !== "/signin") router.replace("/signin");
+    if (userId && pathname === "/signin") router.replace("/");
+  }, [userId, pathname, router]);
+
+  if (userId === undefined || (!userId && pathname !== "/signin") || (userId && pathname === "/signin")) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <p className="text-sm text-[var(--ink-soft)]">Loading…</p>
+      </div>
+    );
+  }
 
   if (pathname === "/signin") {
     return <>{children}</>;

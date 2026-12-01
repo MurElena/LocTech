@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AccountIntegrations } from "@/components/AccountIntegrations";
 import { Button, PageHeader } from "@/components/ui";
 import { hashPassword, newPasswordSalt, passwordMatches } from "@/lib/password";
 import { setSessionUserId, useSessionUserId } from "@/lib/session";
@@ -16,13 +17,16 @@ export default function AccountPage() {
   const router = useRouter();
   const { ready, data, saveAccount } = useStore();
   const userId = useSessionUserId();
-  const user = data.account.users.find((item) => item.id === userId && item.active);
+  const sessionKnown = userId !== undefined;
+  const user = sessionKnown
+    ? data.account.users.find((item) => item.id === userId && item.active)
+    : undefined;
 
   useEffect(() => {
-    if (ready && !user) router.replace("/signin");
-  }, [ready, user, router]);
+    if (ready && sessionKnown && !user) router.replace("/signin");
+  }, [ready, sessionKnown, user, router]);
 
-  if (!ready || !user) return <div className="panel p-8">Loading account…</div>;
+  if (!ready || !sessionKnown || !user) return <div className="panel p-8">Loading account…</div>;
   return (
     <Profile
       user={user}
@@ -54,6 +58,7 @@ function Profile({
   const [nextPassword, setNextPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [tab, setTab] = useState<"profile" | "integrations">("profile");
   const mine = activity.filter((entry) => entry.userId === user.id).slice(0, 12);
 
   function replaceUser(next: WorkspaceUser, action: string) {
@@ -160,6 +165,29 @@ function Profile({
         description="Your account. Actions you take in LocTech are stored with your name."
       />
 
+      <div className="tabs">
+        {(
+          [
+            ["profile", "Profile"],
+            ["integrations", "Integrations"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className="tab"
+            data-active={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "integrations" ? (
+        <AccountIntegrations user={user} account={account} saveAccount={saveAccount} />
+      ) : (
+        <>
       <form className="panel space-y-4 p-5" onSubmit={saveProfile}>
         <h2 className="font-semibold">Profile</h2>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -269,6 +297,8 @@ function Profile({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }

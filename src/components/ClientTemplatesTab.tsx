@@ -1172,7 +1172,7 @@ function InvoicesTemplatesSection({
             />
           </div>
           <div className="field">
-            <label>Due days</label>
+            <label>Net payment days</label>
             <input
               type="number"
               value={draft.invoiceTemplate.dueDays}

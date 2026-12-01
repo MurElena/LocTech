@@ -17,8 +17,9 @@ export function setSessionUserId(id: string | null) {
   window.dispatchEvent(new Event(SESSION_EVENT));
 }
 
+/** `undefined` until localStorage has been read. `null` means signed out. */
 export function useSessionUserId() {
-  const [userId, setUserId] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
     const sync = () => setUserId(readSessionUserId());

@@ -285,6 +285,7 @@ function migrateUser(user: Partial<WorkspaceUser>): WorkspaceUser | null {
   const role = ROLES.has(user.role as WorkspaceRole)
     ? (user.role as WorkspaceRole)
     : "viewer";
+  const crowdin = migrateCrowdin(user.crowdin);
   return {
     id: user.id || uid("usr"),
     firstName,
@@ -294,7 +295,16 @@ function migrateUser(user: Partial<WorkspaceUser>): WorkspaceUser | null {
     active: user.active !== false,
     passwordSalt: user.passwordSalt || DEMO_PASSWORD_SALT,
     passwordHash: user.passwordHash || DEMO_PASSWORD_HASH,
+    ...(crowdin ? { crowdin } : {}),
   };
+}
+
+function migrateCrowdin(raw: WorkspaceUser["crowdin"]) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const token = typeof raw.token === "string" ? raw.token.trim() : "";
+  if (!token) return undefined;
+  const organization = typeof raw.organization === "string" ? raw.organization.trim() : "";
+  return { organization, token };
 }
 
 function migrateActivity(raw: unknown): ActivityEntry[] {

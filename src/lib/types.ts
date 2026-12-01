@@ -112,6 +112,7 @@ export interface InvoiceTemplate {
   billFrom: string;
   paymentTerms: string;
   footerNote: string;
+  /** Days after the invoice date when payment is expected. */
   dueDays: number;
 }
 
@@ -310,6 +311,12 @@ export interface Invoice {
 
 export type WorkspaceRole = "admin" | "project_manager" | "finance" | "viewer";
 
+/** Crowdin personal access token. The organization is empty for crowdin.com. */
+export interface CrowdinCredentials {
+  organization: string;
+  token: string;
+}
+
 export interface WorkspaceUser {
   id: string;
   firstName: string;
@@ -319,6 +326,7 @@ export interface WorkspaceUser {
   active: boolean;
   passwordSalt: string;
   passwordHash: string;
+  crowdin?: CrowdinCredentials;
 }
 
 export interface ActivityEntry {
@@ -352,22 +360,23 @@ export interface AppData {
   linguists: Linguist[];
   projects: Project[];
   invoices: Invoice[];
-  /** User-added quoting systems. Manual, Upload, and XTM are always available. */
+  /** User-added quoting systems. Manual, Upload, XTM, and Crowdin are always available. */
   quotingSystems: string[];
   account: WorkspaceAccount;
   /** Who changed workspace data, newest first. */
   activity: ActivityEntry[];
 }
 
-export const BUILTIN_QUOTING_SYSTEMS = ["Manual", "Upload", "XTM"] as const;
+export const BUILTIN_QUOTING_SYSTEMS = ["Manual", "Upload", "XTM", "Crowdin"] as const;
 
-export type QuotingSystemKind = "manual" | "upload" | "xtm" | "custom";
+export type QuotingSystemKind = "manual" | "upload" | "xtm" | "crowdin" | "custom";
 
 export function quotingSystemKind(name: string): QuotingSystemKind {
   const key = name.trim().toLowerCase();
   if (key === "manual") return "manual";
   if (key === "upload") return "upload";
   if (key === "xtm") return "xtm";
+  if (key === "crowdin") return "crowdin";
   return "custom";
 }
 

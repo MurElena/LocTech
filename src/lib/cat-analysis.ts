@@ -138,6 +138,65 @@ function normalizeLang(value: unknown) {
  * Expected columns (flexible headers): Source, Target, Words.
  * Optional: rows per match band are summed per language pair.
  */
+const MATCH_HEADERS = [
+  "match",
+  "match type",
+  "match band",
+  "match category",
+  "type",
+  "segment type",
+  "category",
+  "analysis",
+  "band",
+  "fuzzy",
+];
+
+export type CatQuotePair = CatPairRow & {
+  bands: { label: string; words: number }[];
+};
+
+/** Language pairs, plus match bands when the file has a match column. */
+export async function parseCatQuoteFile(file: File): Promise<CatQuotePair[]> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+  if (!rows.length) throw new Error("Analysis file is empty.");
+
+  const hasMatch = rows.some((row) => String(pick(row, MATCH_HEADERS) ?? "").trim());
+  if (!hasMatch) {
+    const pairs = await parseCatAnalysisFile(file);
+    return pairs.map((pair) => ({ ...pair, bands: [] }));
+  }
+
+  const grouped = new Map<string, CatQuotePair>();
+  for (const row of rows) {
+    const sourceLang = normalizeLang(pick(row, [
+      "source", "source lang", "source language", "src", "from", "source locale",
+    ])) || "EN";
+    const targetLang = normalizeLang(pick(row, [
+      "target", "target lang", "target language", "tgt", "to", "target locale", "language",
+    ]));
+    const label = String(pick(row, MATCH_HEADERS) ?? "").trim();
+    const words = parseNumber(pick(row, [
+      "words", "word count", "total words", "segments words", "volume", "count",
+    ]));
+    if (!targetLang || !label || !Number.isFinite(words) || words <= 0) continue;
+    const key = `${sourceLang}|${targetLang}`;
+    const pair = grouped.get(key) ?? { sourceLang, targetLang, words: 0, bands: [] };
+    const band = pair.bands.find((item) => item.label === label);
+    if (band) band.words += words;
+    else pair.bands.push({ label, words });
+    pair.words += words;
+    grouped.set(key, pair);
+  }
+  const result = [...grouped.values()];
+  if (!result.length) {
+    throw new Error("No language pairs found. Use columns: Source, Target, Match, Words.");
+  }
+  return result;
+}
+
 export async function parseCatAnalysisFile(file: File): Promise<CatPairRow[]> {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: "array" });

@@ -2,15 +2,18 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
+import { CrowdinQuotePanel } from "@/components/CrowdinQuotePanel";
 import { Button, PageHeader, Tag } from "@/components/ui";
+import { useSessionUserId } from "@/lib/session";
 import {
   downloadCatAnalysisTemplate,
-  parseCatAnalysisFile,
+  parseCatQuoteFile,
 } from "@/lib/cat-analysis";
 import { formatMoney } from "@/lib/format";
 import {
   buildQuoteLineFromAnalysis,
   clientCurrency,
+  matchWeightPercent,
   quoteTotal,
 } from "@/lib/quote-pricing";
 import { newProjectDraft, useStore } from "@/lib/store";
@@ -32,16 +35,33 @@ import {
   deliveryWorkingDays,
   maxWordsByLanguage,
   parseXtmAnalysis,
+  weightedWords,
+  type QuoteWeightItem,
   type XtmBuiltQuote,
   type XtmParseResult,
 } from "@/lib/xtm-quoting";
 
-type AnalysisPair = { sourceLang: string; targetLang: string; words: number };
+type AnalysisPair = {
+  sourceLang: string;
+  targetLang: string;
+  words: number;
+  bands: { label: string; words: number }[];
+};
+
+function billableWords(pair: AnalysisPair, items?: QuoteWeightItem[]) {
+  if (!pair.bands.length || !items?.length) return pair.words;
+  const weighted = pair.bands.reduce((sum, band) => {
+    const percent = matchWeightPercent(band.label, items);
+    return sum + band.words * ((percent ?? 0) / 100);
+  }, 0);
+  return Math.round(weighted * 100) / 100;
+}
 
 function linesFromPairs(
   pairs: AnalysisPair[],
   tags: string[],
   client: Client | undefined,
+  items?: QuoteWeightItem[],
 ) {
   return tags.flatMap((tag) =>
     pairs.map((pair) =>
@@ -49,7 +69,7 @@ function linesFromPairs(
         serviceTag: tag,
         sourceLang: pair.sourceLang,
         targetLang: pair.targetLang,
-        words: pair.words,
+        words: billableWords(pair, items),
         priceList: client?.priceLists.find((list) => list.serviceTag === tag),
         fallbackCurrency: client?.currency,
       }),
@@ -111,8 +131,7 @@ function XtmFileDrop({
 function NewProjectForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data, upsertProject, upsertClient, addQuotingSystem, getClient } =
-    useStore();
+  const { data, upsertProject, upsertClient, getClient } = useStore();
   const presetClient = searchParams.get("client") ?? data.clients[0]?.id ?? "";
   const [step, setStep] = useState<1 | 2>(1);
   const [clientMode, setClientMode] = useState<"existing" | "new">("existing");
@@ -120,7 +139,7 @@ function NewProjectForm() {
   const [draft, setDraft] = useState(() => newProjectDraft(presetClient));
   const [serviceTags, setServiceTags] = useState<string[]>([]);
   const [quotingSystem, setQuotingSystem] = useState("Manual");
-  const [newSystemName, setNewSystemName] = useState("");
+  const [mappingId, setMappingId] = useState("");
   const [quoteLines, setQuoteLines] = useState<QuoteLine[]>([]);
   const [quoteNotes, setQuoteNotes] = useState("");
   const [quoteNumber, setQuoteNumber] = useState("");
@@ -131,9 +150,18 @@ function NewProjectForm() {
   const [includedLangs, setIncludedLangs] = useState<string[]>([]);
   const [xtmBuilt, setXtmBuilt] = useState<XtmBuiltQuote | null>(null);
 
+  const sessionUserId = useSessionUserId();
+  const sessionUser = data.account.users.find((item) => item.id === sessionUserId);
   const client = clientMode === "existing" ? getClient(draft.clientId) : undefined;
   const priceLists = client?.priceLists ?? [];
   const kind = quotingSystemKind(quotingSystem);
+  const analysisQuote = kind === "xtm" || kind === "crowdin";
+  const mappings = client?.catMappings ?? [];
+  const activeMappingId = mappings.some((item) => item.id === mappingId)
+    ? mappingId
+    : (mappings[0]?.id ?? "");
+  const selectedMapping = mappings.find((item) => item.id === activeMappingId);
+  const weightItems = selectedMapping?.items;
 
   const quotingSystems = useMemo(() => {
     const extra = (data.quotingSystems ?? []).filter(
@@ -154,7 +182,7 @@ function NewProjectForm() {
   const currency = clientCurrency(client, quoteLines);
   const total = quoteTotal(quoteLines);
   const deliveryDays =
-    kind === "xtm" && quoteLines.length
+    analysisQuote && quoteLines.length
       ? deliveryWorkingDays(maxWordsByLanguage(quoteLines))
       : null;
 
@@ -203,7 +231,12 @@ function NewProjectForm() {
     setStep(2);
   }
 
-  function publishXtm(parsed: XtmParseResult, langs: string[], tags: string[]) {
+  function publishXtm(
+    parsed: XtmParseResult,
+    langs: string[],
+    tags: string[],
+    items: QuoteWeightItem[] | undefined = weightItems,
+  ) {
     const selected = getClient(draft.clientId);
     try {
       const built = buildXtmQuote({
@@ -213,6 +246,7 @@ function NewProjectForm() {
         priceLists: selected?.priceLists ?? [],
         sourceLang: draft.sourceLang,
         fallbackCurrency: selected?.currency,
+        weightItems: items,
       });
       setXtmBuilt(built);
       setQuoteLines(built.lines);
@@ -234,7 +268,7 @@ function NewProjectForm() {
       ? serviceTags.filter((item) => item !== tag)
       : [...serviceTags, tag];
     setServiceTags(next);
-    if (kind === "xtm" && xtmParsed) {
+    if (analysisQuote && xtmParsed) {
       if (!next.length) {
         setQuoteLines([]);
         setXtmBuilt(null);
@@ -244,7 +278,7 @@ function NewProjectForm() {
       return;
     }
     if (analysisPairs.length && kind !== "manual") {
-      setQuoteLines(linesFromPairs(analysisPairs, next, getClient(draft.clientId)));
+      setQuoteLines(linesFromPairs(analysisPairs, next, getClient(draft.clientId), weightItems));
       return;
     }
     setQuoteLines((prev) => prev.filter((line) => next.includes(line.serviceTag)));
@@ -255,10 +289,10 @@ function NewProjectForm() {
     if (!serviceTags.length) return alert("Select at least one service.");
     const selected = getClient(draft.clientId);
     try {
-      const pairs = await parseCatAnalysisFile(file);
+      const pairs = await parseCatQuoteFile(file);
       setAnalysisPairs(pairs);
       setCatFileName(file.name);
-      setQuoteLines(linesFromPairs(pairs, serviceTags, selected));
+      setQuoteLines(linesFromPairs(pairs, serviceTags, selected, weightItems));
       setDraft((current) => ({
         ...current,
         sourceLang: pairs[0]?.sourceLang ?? current.sourceLang,
@@ -322,22 +356,6 @@ function NewProjectForm() {
     ]);
   }
 
-  function addSystem() {
-    const name = newSystemName.trim();
-    if (!name) return;
-    const existing = quotingSystems.find(
-      (item) => item.toLowerCase() === name.toLowerCase(),
-    );
-    if (existing) {
-      setQuotingSystem(existing);
-      setNewSystemName("");
-      return;
-    }
-    addQuotingSystem(name);
-    setQuotingSystem(name);
-    setNewSystemName("");
-  }
-
   function createProject() {
     const id = ensureClientId();
     if (!id) return;
@@ -385,9 +403,11 @@ function NewProjectForm() {
             templateName:
               kind === "xtm"
                 ? "XTM"
-                : (selectedTemplate?.name ?? quotingSystem),
+                : kind === "crowdin"
+                  ? "Crowdin"
+                  : (selectedTemplate?.name ?? quotingSystem),
             xtm:
-              kind === "xtm" && xtmParsed && xtmBuilt
+              analysisQuote && xtmParsed && xtmBuilt
                 ? {
                     fileName: xtmParsed.fileName,
                     projectName: xtmParsed.projectName,
@@ -674,7 +694,7 @@ function NewProjectForm() {
               </div>
             </fieldset>
 
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-end">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="field">
                 <label htmlFor="quoting-system">Quoting system</label>
                 <select
@@ -700,42 +720,76 @@ function NewProjectForm() {
                   ))}
                 </select>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  aria-label="New quoting system"
-                  className="min-w-40 flex-1 rounded-xl border border-[var(--line)] bg-white px-3 py-2"
-                  placeholder="Add a quoting system"
-                  value={newSystemName}
-                  onChange={(event) => setNewSystemName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      addSystem();
+              <div className="field">
+                <label htmlFor="analysis-mapping">Analysis mapping</label>
+                <select
+                  id="analysis-mapping"
+                  value={activeMappingId}
+                  disabled={!mappings.length}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    setMappingId(id);
+                    const items = mappings.find((item) => item.id === id)?.items;
+                    if (analysisQuote && xtmParsed) {
+                      publishXtm(xtmParsed, includedLangs, serviceTags, items);
+                    } else if (analysisPairs.length) {
+                      setQuoteLines(
+                        linesFromPairs(analysisPairs, serviceTags, client, items),
+                      );
                     }
                   }}
-                />
-                <Button type="button" variant="secondary" onClick={addSystem}>
-                  Add system
-                </Button>
+                >
+                  {mappings.length ? null : (
+                    <option value="">No analysis mappings</option>
+                  )}
+                  {mappings.map((mapping) => (
+                    <option key={mapping.id} value={mapping.id}>
+                      {mapping.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
+            <p className="text-sm text-[var(--ink-soft)]">
+              {mappings.length
+                ? `Match-band weights come from ${selectedMapping?.name ?? "the selected mapping"} on ${client?.name ?? "this client"} → Templates → Analysis.`
+                : "This client has no analysis mappings yet. Add one under the client’s Templates → Analysis tab. Until then, XTM and Crowdin use the built-in weights."}
+            </p>
 
-            {kind === "xtm" ? (
+            {kind === "xtm" || kind === "crowdin" ? (
               <div className="space-y-3">
-                <p className="text-sm text-[var(--ink-soft)]">
-                  XTM uses the analysis weights from the ASICS quoting script
-                  (ICE 0%, leveraged 10%, 95–99 25%, 85–94 50%, 75–84 75%,
-                  repeats 10%, new and fuzzy repeats 100%). Rates are the
-                  selected services on {getClient(draft.clientId)?.name ?? "this client"}{" "}
-                  for source {draft.sourceLang}.
-                </p>
-                <XtmFileDrop fileName={xtmParsed?.fileName ?? ""} onFile={onXtmFile} />
+                {kind === "xtm" ? (
+                  <p className="text-sm text-[var(--ink-soft)]">
+                    Upload an XTM analysis workbook. Billable words use{" "}
+                    {selectedMapping
+                      ? `the “${selectedMapping.name}” analysis mapping`
+                      : "the built-in match weights"}
+                    . Rates are the selected services on{" "}
+                    {getClient(draft.clientId)?.name ?? "this client"} for source{" "}
+                    {draft.sourceLang}.
+                  </p>
+                ) : null}
+                {kind === "crowdin" ? (
+                  <CrowdinQuotePanel
+                    credentials={sessionUser?.crowdin}
+                    serviceTags={serviceTags}
+                    onAnalysis={(parsed) => {
+                      const langs = parsed.languages.map((language) => language.xtmName);
+                      setXtmParsed(parsed);
+                      setIncludedLangs(langs);
+                      setQuoteNumber((current) => current || makeQuoteNumber());
+                      publishXtm(parsed, langs, serviceTags);
+                    }}
+                  />
+                ) : (
+                  <XtmFileDrop fileName={xtmParsed?.fileName ?? ""} onFile={onXtmFile} />
+                )}
                 {xtmParsed ? (
                   <div className="space-y-2">
                     <p className="text-sm text-[var(--ink-soft)]">
                       {xtmParsed.basisLabel}
                       {xtmParsed.projectName
-                        ? ` · XTM project ${xtmParsed.projectName}`
+                        ? ` · ${kind === "crowdin" ? "Crowdin" : "XTM"} project ${xtmParsed.projectName}`
                         : ""}
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -758,7 +812,7 @@ function NewProjectForm() {
                             {language.xtmName}
                             <span className="text-xs">
                               {language.quoteName} ·{" "}
-                              {language.weightedWords.toLocaleString(undefined, {
+                              {weightedWords(language.counts, weightItems).toLocaleString(undefined, {
                                 maximumFractionDigits: 2,
                               })}{" "}
                               w
@@ -830,13 +884,15 @@ function NewProjectForm() {
                 <p className="p-5 text-[var(--ink-soft)]">
                   {kind === "xtm"
                     ? "No quote yet. Drop an XTM analysis to calculate it."
-                    : "No quote lines yet."}
+                    : kind === "crowdin"
+                      ? "No quote yet. Run a Crowdin analysis to calculate it."
+                      : "No quote lines yet."}
                 </p>
               ) : (
                 <table className="data">
                   <thead>
                     <tr>
-                      <th>{kind === "xtm" ? "Item" : "Service"}</th>
+                      <th>{analysisQuote ? "Item" : "Service"}</th>
                       <th>Pair</th>
                       <th>Words</th>
                       <th>Unit price</th>
@@ -847,7 +903,7 @@ function NewProjectForm() {
                   <tbody>
                     {quoteLines.map((line, index) => (
                       <tr key={line.id}>
-                        <td>{kind === "xtm" ? line.description : line.serviceTag}</td>
+                        <td>{analysisQuote ? line.description : line.serviceTag}</td>
                         <td>
                           {line.sourceLang}→{line.targetLang}
                         </td>
@@ -875,7 +931,7 @@ function NewProjectForm() {
                                 ...rebuilt,
                                 id: line.id,
                                 description:
-                                  kind === "xtm" ? line.description : rebuilt.description,
+                                  analysisQuote ? line.description : rebuilt.description,
                                 targetLang: line.targetLang,
                               };
                               setQuoteLines(next);
@@ -933,7 +989,7 @@ function NewProjectForm() {
               </p>
             ) : null}
 
-            {kind !== "xtm" ? (
+            {kind !== "xtm" && kind !== "crowdin" ? (
               <div className="field">
                 <label htmlFor="template">Quote template</label>
                 <select

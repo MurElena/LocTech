@@ -134,6 +134,37 @@ export function clientCurrency(client: Client | undefined, lines: QuoteLine[]) {
   );
 }
 
+/** Compare match-band names from an analysis with a client's saved mapping. */
+export function bandKey(label: string) {
+  const repetition = /repeat|internal/i.test(label);
+  let text = label
+    .toLowerCase()
+    .replace(/[%()]/g, " ")
+    .replace(/fuzzy\s+repeats?|internal\s+fuzzy|fuzzy\s+matches?|repeats?|match(?:es|ing)?/gi, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (/^(ice|context|perfect)\b/.test(text) || text === "101") text = "101";
+  if (text === "leveraged" || text === "100") text = "100";
+  if (text === "no" || text.startsWith("no ") || text === "new") text = "new";
+  if (repetition && text !== "new") text = `${text} rep`.trim();
+  return text;
+}
+
+export function matchWeightPercent(
+  category: string,
+  items: { label: string; weightPercent: number }[],
+) {
+  const key = bandKey(category);
+  if (!key) return undefined;
+  const exact = items.find((item) => bandKey(item.label) === key);
+  if (exact) return exact.weightPercent;
+  const partial = items.find((item) => {
+    const other = bandKey(item.label);
+    return other.length >= 2 && (key.includes(other) || other.includes(key));
+  });
+  return partial?.weightPercent;
+}
+
 function normalizeBandLabel(label: string) {
   return label
     .trim()
